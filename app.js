@@ -4,10 +4,16 @@
 
 const $ = (id) => document.getElementById(id);
 const settings = {
-  get lang() { return localStorage.getItem('lang') || 'en-US'; },
+  get lang() { return localStorage.getItem('lang') || 'mn-MN'; },
   set lang(v) { localStorage.setItem('lang', v); },
   get speak() { return localStorage.getItem('speak') !== '0'; },
   set speak(v) { localStorage.setItem('speak', v ? '1' : '0'); },
+  get azureKey() { return localStorage.getItem('azureKey') || ''; },
+  set azureKey(v) { localStorage.setItem('azureKey', v); },
+  get azureRegion() { return localStorage.getItem('azureRegion') || ''; },
+  set azureRegion(v) { localStorage.setItem('azureRegion', v); },
+  get voice() { return localStorage.getItem('voice') || 'mn-MN-YesuiNeural'; },
+  set voice(v) { localStorage.setItem('voice', v); },
   get apiKey() { return localStorage.getItem('apiKey') || ''; },
   set apiKey(v) { localStorage.setItem('apiKey', v); },
 };
@@ -120,45 +126,151 @@ function say(text, who = 'bot') {
 }
 function setStatus(t, mode = '') { $('status').textContent = t; $('orb').className = 'orb ' + mode; }
 
-/* ---------- Text to speech (works offline with the phone's built-in voices) ---------- */
-function speak(text) {
-  if (!settings.speak || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text.replace(/[*#_`]/g, ''));
-  const lang = /[а-яөүё]/i.test(text) ? (settings.lang === 'mn-MN' ? 'mn-MN' : 'ru-RU') : 'en-US';
+/* ---------- Voice output ----------
+   Mongolian: Azure neural voice (mn-MN-YesuiNeural / BataaNeural), needs internet + Azure key.
+   Otherwise the phone's built-in voices (work offline, but iPhone has no Mongolian voice). */
+let audioCtx;
+function unlockAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (_) { /* no audio */ }
+}
+let currentSource;
+function stopSpeaking() {
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  try { currentSource && currentSource.stop(); } catch (_) { /* already stopped */ }
+}
+async function speak(text) {
+  if (!settings.speak) return;
+  stopSpeaking();
+  const clean = text.replace(/[*#_`•]/g, '');
+  if (azureReady() && navigator.onLine) {
+    try { await azureSpeak(clean); return; } catch (e) { console.warn('Azure TTS failed', e); }
+  }
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(clean);
+  const lang = /[а-яөүё]/i.test(text) ? 'ru-RU' : 'en-US';
   const voices = speechSynthesis.getVoices();
-  const v = voices.find((x) => x.lang.replace('_', '-').startsWith(lang.slice(0, 2)) && x.localService) ||
-            voices.find((x) => x.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
+  const v = voices.find((x) => x.lang.startsWith('mn')) || voices.find((x) => x.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
   if (v) u.voice = v;
   u.lang = v ? v.lang : lang; u.rate = 1.02;
   speechSynthesis.speak(u);
 }
 
-/* ---------- Speech recognition ---------- */
+/* ---------- Azure Speech (Mongolian STT + TTS) ---------- */
+const azureReady = () => !!(settings.azureKey && settings.azureRegion);
+const xmlEsc = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+async function azureSpeak(text) {
+  const res = await fetch(`https://${settings.azureRegion}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: 'POST',
+    headers: {
+      'Ocp-Apim-Subscription-Key': settings.azureKey,
+      'Content-Type': 'application/ssml+xml',
+      'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+    },
+    body: `<speak version="1.0" xml:lang="mn-MN"><voice name="${settings.voice}">${xmlEsc(text)}</voice></speak>`,
+  });
+  if (!res.ok) throw new Error('TTS ' + res.status);
+  const buf = await res.arrayBuffer();
+  unlockAudio();
+  const audio = await audioCtx.decodeAudioData(buf);
+  const src = audioCtx.createBufferSource();
+  src.buffer = audio; src.connect(audioCtx.destination); src.start();
+  currentSource = src;
+}
+async function azureRecognize(wavBlob) {
+  const res = await fetch(`https://${settings.azureRegion}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=mn-MN&format=simple`, {
+    method: 'POST',
+    headers: { 'Ocp-Apim-Subscription-Key': settings.azureKey, 'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000' },
+    body: wavBlob,
+  });
+  if (!res.ok) throw new Error('STT ' + res.status);
+  const data = await res.json();
+  return data.RecognitionStatus === 'Success' ? (data.DisplayText || '').trim() : '';
+}
+
+/* Record from the mic, stop automatically after ~1.4 s of silence, return 16 kHz WAV. */
+let recording = null;
+async function recordUtterance() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  unlockAudio();
+  const src = audioCtx.createMediaStreamSource(stream);
+  const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+  const chunks = []; let heard = false, silentSince = 0; const start = performance.now();
+  return new Promise((resolve) => {
+    const finish = () => {
+      if (!recording) return;
+      recording = null;
+      proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop());
+      resolve(heard ? encodeWav(chunks, audioCtx.sampleRate) : null);
+    };
+    recording = { stop: finish };
+    proc.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0); chunks.push(new Float32Array(d));
+      let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+      const loud = Math.sqrt(sum / d.length) > 0.015, now = performance.now();
+      if (loud) { heard = true; silentSince = 0; } else if (heard && !silentSince) silentSince = now;
+      if ((heard && silentSince && now - silentSince > 1400) || now - start > 15000 || (!heard && now - start > 7000)) finish();
+    };
+    src.connect(proc); proc.connect(audioCtx.destination);
+  });
+}
+function encodeWav(chunks, rate) {
+  const len = chunks.reduce((n, c) => n + c.length, 0), all = new Float32Array(len);
+  let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = rate / 16000, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, all[Math.floor(i * ratio)])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+  const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+  const w = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true);
+  v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+/* ---------- Listening ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec, listening = false;
-$('orb').onclick = () => {
-  if (listening) { rec && rec.stop(); return; }
+async function listen() {
+  unlockAudio(); stopSpeaking();
+  if (listening) { if (recording) recording.stop(); else if (rec) rec.stop(); return; }
+  // Mongolian: record and send to Azure
+  if (settings.lang === 'mn-MN' && azureReady()) {
+    if (!navigator.onLine) { setStatus('Монгол яриа таних интернэт шаардана. Доор бичнэ үү.'); return; }
+    listening = true; setStatus('Сонсож байна... (ярьж дуусаад түр хүлээнэ)', 'listening');
+    try {
+      const wav = await recordUtterance();
+      listening = false;
+      if (!wav) { setStatus('Юу ч сонссонгүй. Дахин товшино уу.'); return; }
+      setStatus('Таньж байна...', 'thinking');
+      const text = await azureRecognize(wav);
+      if (text) handle(text); else setStatus('Ойлгосонгүй. Дахин хэлнэ үү.');
+    } catch (e) {
+      listening = false;
+      setStatus(e.name === 'NotAllowedError' ? 'Микрофоны зөвшөөрөл өгнө үү.' : 'Алдаа: ' + e.message);
+    }
+    return;
+  }
+  if (settings.lang === 'mn-MN') { setStatus('Монголоор ярихын тулд Тохиргоонд Azure key оруулна уу. Одоохондоо доор бичнэ үү.'); return; }
   if (!SR) { setStatus('Энэ хөтөч дуу танихгүй байна. Доор бичнэ үү.'); $('q').focus(); return; }
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
   rec = new SR();
   rec.lang = settings.lang; rec.interimResults = true; rec.continuous = false;
   let finalText = '';
   rec.onstart = () => { listening = true; setStatus('Сонсож байна...', 'listening'); };
-  rec.onresult = (e) => {
-    let t = ''; for (const r of e.results) t += r[0].transcript;
-    finalText = t; setStatus(t, 'listening');
-  };
+  rec.onresult = (e) => { let t = ''; for (const r of e.results) t += r[0].transcript; finalText = t; setStatus(t, 'listening'); };
   rec.onerror = (e) => {
     const m = { 'not-allowed': 'Микрофоны зөвшөөрөл өгнө үү (Settings → Safari → Microphone).',
                 'network': 'Дуу таних интернэт шаардлаа. Доор бичээд асууна уу.',
-                'no-speech': 'Юу ч сонссонгүй.', 'language-not-supported': 'Энэ хэлийг утас танихгүй байна. Тохиргооноос English сонгоно уу.' };
+                'no-speech': 'Юу ч сонссонгүй.', 'language-not-supported': 'Энэ хэлийг утас танихгүй байна.' };
     setStatus(m[e.error] || ('Алдаа: ' + e.error));
   };
   rec.onend = () => { listening = false; if (finalText.trim()) handle(finalText.trim()); else if ($('orb').classList.contains('listening')) setStatus('Товшоод ярина уу'); };
   try { rec.start(); } catch (e) { setStatus('Дахин оролдоно уу.'); }
-};
-$('ask').onsubmit = (e) => { e.preventDefault(); const t = $('q').value.trim(); if (t) { $('q').value = ''; handle(t); } };
+}
+$('orb').onclick = listen;
+$('ask').onsubmit = (e) => { e.preventDefault(); unlockAudio(); const t = $('q').value.trim(); if (t) { $('q').value = ''; handle(t); } };
 
 /* ---------- Brain: offline commands first, then Claude when online ---------- */
 const history = [];
@@ -190,7 +302,7 @@ async function offlineCommand(raw) {
   if (has(t, ['what time', 'time is it', 'цаг хэд', 'хэдэн цаг', 'который час', 'сколько времени']))
     return `Одоо ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} болж байна.`;
 
-  if (t.split(' ').length <= 6 && has(t, ['date', 'what day', 'today', 'өнөөдөр', 'огноо', 'хэдний өдөр', 'какое число', 'сегодня']))
+  if (t.split(' ').length <= 6 && has(t, ['date', 'what day', 'огноо', 'хэдний өдөр', 'хэдэн сарын', 'какое число']))
     return `Өнөөдөр ${now.toLocaleDateString('mn-MN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}.`;
 
   // Remember a note
@@ -263,8 +375,8 @@ const APPS = {
 };
 // Phrases that run a named Shortcut. The user makes a Shortcut with exactly this name once.
 const SHORTCUTS = [
-  { re: /(flashlight|torch|гар чийдэн|гэрэл)\s*(on|асаа)|(turn on|асаа).*(flashlight|гэрэл)/, name: 'Flashlight On', say: 'Гэрэл асааж байна.' },
-  { re: /(flashlight|torch|гар чийдэн|гэрэл)\s*(off|унтраа)|(turn off|унтраа).*(flashlight|гэрэл)/, name: 'Flashlight Off', say: 'Гэрэл унтрааж байна.' },
+  { re: /(flashlight|torch|гар чийдэн|гэрэл|гэрл\S*)\s*(on|асаа)|(turn on|асаа).*(flashlight|гэрэл)/, name: 'Flashlight On', say: 'Гэрэл асааж байна.' },
+  { re: /(flashlight|torch|гар чийдэн|гэрэл|гэрл\S*)\s*(off|унтраа)|(turn off|унтраа).*(flashlight|гэрэл)/, name: 'Flashlight Off', say: 'Гэрэл унтрааж байна.' },
   { re: /(wi-?fi|вайфай)\s*(on|асаа)/, name: 'Wifi On', say: 'Wi-Fi асааж байна.' },
   { re: /(wi-?fi|вайфай)\s*(off|унтраа)/, name: 'Wifi Off', say: 'Wi-Fi унтрааж байна.' },
   { re: /(bluetooth|блютүүт)\s*(on|асаа)/, name: 'Bluetooth On', say: 'Bluetooth асааж байна.' },
@@ -317,7 +429,16 @@ function phoneCommand(raw, t) {
   return null;
 }
 
-/* ---------- Claude (online) ---------- */
+/* ---------- Claude (online): understands free-form Mongolian and picks a phone action ---------- */
+const ACTION_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['reply', 'action', 'target', 'text'],
+  properties: {
+    reply: { type: 'string', description: 'Short spoken answer in Mongolian (Cyrillic), 1-3 sentences, plain text.' },
+    action: { type: 'string', enum: ['none', 'call', 'message', 'open_app', 'navigate', 'web_search', 'shortcut', 'open_file', 'remember', 'timer'] },
+    target: { type: 'string', description: 'Phone number, contact name, app key, place, search query, Shortcut name, file name or timer seconds. Empty if none.' },
+    text: { type: 'string', description: 'Message body, note text, or Shortcut input. Empty if none.' },
+  },
+};
 async function askClaude(text) {
   const files = (await all('files')).map((f) => f.name).slice(0, 50);
   const notes = (await all('notes')).map((n) => n.text).slice(-20);
@@ -337,20 +458,43 @@ async function askClaude(text) {
     body: JSON.stringify({
       model: 'claude-opus-5-5',
       max_tokens: 4096,
-      output_config: { effort: 'low' },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: ACTION_SCHEMA } },
       fallbacks: 'default',
-      system: 'You are Jarvis, a helpful voice assistant on the user\'s phone. Answers are read aloud, so keep them short (1-3 sentences), plain text, no markdown. ' +
-        'Reply in the language the user writes in (Mongolian, English or Russian). ' +
+      system: 'You are Jarvis, a voice assistant that controls the user\'s iPhone. The user speaks Mongolian; speech-to-text may contain small mistakes, so infer the intended meaning. ' +
+        'ALWAYS write "reply" in natural Mongolian Cyrillic, short (1-3 sentences), no markdown, because it is read aloud. ' +
+        'If the user wants the phone to do something, set "action": call (target = number or contact name), message (target = number or name, text = body), ' +
+        `open_app (target = one of: ${Object.keys(APPS).join(', ')}), navigate (target = place), web_search (target = query), ` +
+        `shortcut (target = one of: ${SHORTCUTS.map((s) => s.name).join(', ')}, or any Shortcut name the user says; text = input such as "7:30" or "50"), ` +
+        'open_file (target = file name), remember (text = note), timer (target = seconds). Otherwise action = none and target/text = "". ' +
         `User's stored files: ${files.join(', ') || 'none'}. User's notes: ${notes.join(' | ') || 'none'}. Current time: ${new Date().toString()}.`,
       messages: history,
     }),
   });
   const data = await res.json();
   if (!res.ok) { history.pop(); throw new Error(data.error ? data.error.message : res.status); }
-  if (data.stop_reason === 'refusal') { history.pop(); return 'Уучлаарай, энэ асуултад хариулж чадахгүй.'; }
-  const answer = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-  history.push({ role: 'assistant', content: answer || '...' });
-  return answer || '...';
+  if (data.stop_reason === 'refusal') { history.pop(); return 'Уучлаарай, үүнд тусалж чадахгүй.'; }
+  const raw = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  let out;
+  try { out = JSON.parse(raw); } catch (_) { out = { reply: raw || '...', action: 'none', target: '', text: '' }; }
+  history.push({ role: 'assistant', content: out.reply || '...' });
+  await doAction(out);
+  return out.reply || 'За.';
+}
+
+async function doAction({ action, target = '', text = '' }) {
+  const num = target.replace(/[^\d+]/g, '');
+  switch (action) {
+    case 'call': return num.length >= 4 ? launch('tel:' + num) : runShortcut('Call', target);
+    case 'message': return num.length >= 4 ? launch('sms:' + num + (text ? '&body=' + encodeURIComponent(text) : '')) : runShortcut('Message', text ? `${target}|${text}` : target);
+    case 'open_app': { const k = Object.keys(APPS).find((a) => a === target.toLowerCase()); return k && launch(APPS[k]); }
+    case 'navigate': return launch('maps://?daddr=' + encodeURIComponent(target));
+    case 'web_search': return launch('https://www.google.com/search?q=' + encodeURIComponent(target));
+    case 'shortcut': return target && runShortcut(target, text);
+    case 'open_file': { const f = (await all('files')).find((x) => x.name.toLowerCase().includes(target.toLowerCase())); return f && openFile(f.id); }
+    case 'remember': return text && add('notes', { text, added: Date.now() });
+    case 'timer': { const s = parseInt(target, 10); if (s > 0) setTimeout(() => { say('⏰ Таймер дууслаа!'); if (navigator.vibrate) navigator.vibrate([400, 200, 400]); }, s * 1000); return; }
+    default: return;
+  }
 }
 
 /* ---------- Settings & notes ---------- */
@@ -359,7 +503,17 @@ $('lang').onchange = (e) => settings.lang = e.target.value;
 $('speak').checked = settings.speak;
 $('speak').onchange = (e) => settings.speak = e.target.checked;
 $('apiKey').value = settings.apiKey;
-$('saveKey').onclick = () => { settings.apiKey = $('apiKey').value.trim(); alert('Хадгаллаа'); };
+$('azureKey').value = settings.azureKey;
+$('azureRegion').value = settings.azureRegion;
+$('voice').value = settings.voice;
+$('voice').onchange = (e) => settings.voice = e.target.value;
+$('saveKey').onclick = () => {
+  settings.apiKey = $('apiKey').value.trim();
+  settings.azureKey = $('azureKey').value.trim();
+  settings.azureRegion = $('azureRegion').value.trim().toLowerCase().replace(/\s/g, '');
+  $("azureRegion").value = settings.azureRegion; $('saved').textContent = '✓ Хадгаллаа';
+  if (azureReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис. Монгол хэлээр ярихад бэлэн боллоо.'); }
+};
 async function renderNotes() {
   const ul = $('notes'); ul.innerHTML = '';
   const n = await all('notes');
@@ -381,3 +535,5 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
 
 say('Сайн байна уу! Би Jarvis. Дугуйг товшоод ярина уу, эсвэл доор бичнэ үү.');
+// Opened by the "Hey Siri, Jarvis" Shortcut with #listen: start listening right away.
+if (location.hash === '#listen') { window.history.replaceState(null, '', location.pathname); setTimeout(listen, 600); }

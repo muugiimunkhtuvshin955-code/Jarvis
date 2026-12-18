@@ -48,21 +48,39 @@
     <!-- Settings -->
     <section id="tab-settings" class="tab">
       <h3>Дуу</h3>
-      <label>Ярих хэл (дуу таних)
+      <label>Ярих хэл
         <select id="lang">
-          <option value="en-US">English</option>
-          <option value="ru-RU">Русский</option>
-          <option value="mn-MN">Монгол (Android Chrome дээр)</option>
+          <option value="mn-MN">Монгол (Azure, интернэт хэрэгтэй)</option>
+          <option value="en-US">English (утасны, офлайн болно)</option>
+          <option value="ru-RU">Русский (утасны, офлайн болно)</option>
+        </select>
+      </label>
+      <label>Jarvis-ийн хоолой
+        <select id="voice">
+          <option value="mn-MN-YesuiNeural">Есүй (эмэгтэй)</option>
+          <option value="mn-MN-BataaNeural">Батаа (эрэгтэй)</option>
         </select>
       </label>
       <label class="row"><input id="speak" type="checkbox" checked> Хариуг чангаар унших</label>
 
-      <h3>Онлайн AI (заавал биш)</h3>
-      <p class="hint">Claude API key оруулбал интернэттэй үед Jarvis ямар ч асуултад хариулна. Key зөвхөн энэ утсан дээр хадгалагдана. Key байхгүй бол офлайн командууд ажилласаар байна.</p>
-      <label>API key
+      <h3>Монгол яриа (Azure Speech)</h3>
+      <p class="hint">iPhone Монгол яриа танихгүй тул Microsoft Azure-ийн Монгол яриа таних, Монгол хоолойг ашиглана. Сард 5 цаг яриа үнэгүй. portal.azure.com → "Speech service" үүсгээд <b>Key 1</b> болон <b>Region</b>-ийг (жишээ нь eastasia) энд хуулна.</p>
+      <label>Azure key
+        <input id="azureKey" type="password" placeholder="xxxxxxxxxxxxxxxx" autocomplete="off">
+      </label>
+      <label>Region
+        <input id="azureRegion" type="text" placeholder="eastasia" autocomplete="off">
+      </label>
+
+      <h3>Ухаалаг ойлголт (Claude)</h3>
+      <p class="hint">Claude API key оруулбал Jarvis чөлөөт Монгол яриаг ойлгож ("гэрлээ асаагаад өгөөч", "ээж рүү залга"), ямар ч асуултад Монголоор хариулна. console.anthropic.com дээрээс авна. Key-үүд зөвхөн энэ утсан дээр хадгалагдана.</p>
+      <label>Claude API key
         <input id="apiKey" type="password" placeholder="sk-ant-..." autocomplete="off">
       </label>
-      <button id="saveKey" class="btn">Хадгалах</button>
+      <button id="saveKey" class="btn">Хадгалах</button> <span id="saved" class="hint"></span>
+
+      <h3>"Hey Siri, Jarvis"</h3>
+      <p class="hint">Shortcuts апп → <b>+</b> → "Open URLs" үйлдэл нэмж, хаягт <b>https://muugiimunkhtuvshin955-code.github.io/Jarvis/#listen</b> гэж бичнэ → shortcut-ын нэрийг <b>Jarvis</b> болгоно. Одоо "Hey Siri, Jarvis" гэвэл Jarvis нээгдээд шууд Монголоор сонсож эхэлнэ. Siri өөрөө Монгол хэл ойлгодоггүй тул зөвхөн "Jarvis" гэдэг нэрээр дуудна.</p>
 
       <h3>Тэмдэглэл</h3>
       <ul id="notes" class="notes"></ul>
@@ -98,7 +116,7 @@
         <li>"Calculate 12 times 7" / "12*7"</li>
         <li>"Timer 5 minutes" / "таймер 5 минут"</li>
       </ul>
-      <p class="hint" id="ver">Jarvis v2</p>
+      <p class="hint" id="ver">Jarvis v3</p>
     </section>
   </main>
 

@@ -31,7 +31,7 @@ main { flex: 1; overflow: hidden; position: relative; }
 .status { margin-top: 8px; font-size: 13px; color: var(--dim); min-height: 18px; text-align: center; }
 
 .ask { display: flex; gap: 8px; }
-.ask input, .search, input[type=password], select { flex: 1; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
+.ask input, .search, input[type=password], #tab-settings input[type=text], select { flex: 1; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
   background: var(--panel); color: var(--text); font-size: 16px; }
 .ask button, .btn { padding: 0 18px; border-radius: 12px; border: 0; background: var(--cyan); color: #00192a; font-weight: 700; font-size: 16px; }
 .btn { padding: 12px 18px; margin-top: 8px; }

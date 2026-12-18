@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Jarvis</title>
+  <meta name="theme-color" content="#050a14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Jarvis">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">J.A.R.V.I.S</div>
+    <div id="net" class="net">●</div>
+  </header>
+
+  <main>
+    <!-- Assistant -->
+    <section id="tab-assistant" class="tab active">
+      <div id="chat" class="chat"></div>
+      <div class="orb-wrap">
+        <button id="orb" class="orb" aria-label="Ярих"><span></span></button>
+        <div id="status" class="status">Товшоод ярина уу</div>
+      </div>
+      <form id="ask" class="ask">
+        <input id="q" type="text" placeholder="Эсвэл энд бичнэ үү..." autocomplete="off">
+        <button type="submit">➤</button>
+      </form>
+    </section>
+
+    <!-- Files -->
+    <section id="tab-files" class="tab">
+      <label class="upload">
+        <input id="fileInput" type="file" multiple hidden>
+        ＋ Файл нэмэх
+      </label>
+      <input id="search" class="search" type="search" placeholder="Файл хайх...">
+      <div id="usage" class="usage"></div>
+      <ul id="fileList" class="file-list"></ul>
+    </section>
+
+    <!-- Settings -->
+    <section id="tab-settings" class="tab">
+      <h3>Дуу</h3>
+      <label>Ярих хэл (дуу таних)
+        <select id="lang">
+          <option value="en-US">English</option>
+          <option value="ru-RU">Русский</option>
+          <option value="mn-MN">Монгол (Android Chrome дээр)</option>
+        </select>
+      </label>
+      <label class="row"><input id="speak" type="checkbox" checked> Хариуг чангаар унших</label>
+
+      <h3>Онлайн AI (заавал биш)</h3>
+      <p class="hint">Claude API key оруулбал интернэттэй үед Jarvis ямар ч асуултад хариулна. Key зөвхөн энэ утсан дээр хадгалагдана. Key байхгүй бол офлайн командууд ажилласаар байна.</p>
+      <label>API key
+        <input id="apiKey" type="password" placeholder="sk-ant-..." autocomplete="off">
+      </label>
+      <button id="saveKey" class="btn">Хадгалах</button>
+
+      <h3>Тэмдэглэл</h3>
+      <ul id="notes" class="notes"></ul>
+
+      <h3>Утас удирдах</h3>
+      <p class="hint">Шууд ажилладаг: <b>"call 99112233"</b>, <b>"message 99112233 сайн уу"</b>, <b>"open youtube"</b> (instagram, telegram, facebook, spotify, maps, music, photos, calendar, notes, settings...), <b>"navigate to Sukhbaatar square"</b>, <b>"search weather"</b>.</p>
+      <p class="hint">Гэрэл, сэрүүлэг, Wi-Fi гэх мэтийг iPhone зөвхөн <b>Shortcuts</b> аппаар зөвшөөрдөг. Shortcuts апп дээр доорх нэртэй shortcut нэг удаа үүсгэвэл Jarvis тэднийг дуугаар ажиллуулна (эхний удаа "Allow" дарна):</p>
+      <ul class="hint cmds">
+        <li><b>Flashlight On</b> / <b>Flashlight Off</b>: "Set Flashlight" үйлдэл. Хэлэх: "flashlight on", "гэрэл асаа"</li>
+        <li><b>Alarm</b>: "Shortcut Input" → "Create Alarm". Хэлэх: "alarm 7:30"</li>
+        <li><b>Wifi On</b> / <b>Wifi Off</b>, <b>Bluetooth On</b> / <b>Bluetooth Off</b>: "Set Wi-Fi" / "Set Bluetooth"</li>
+        <li><b>Volume</b>, <b>Brightness</b>: "Set Volume" / "Set Brightness" (Shortcut Input). Хэлэх: "volume 50"</li>
+        <li><b>Call</b>: "Find Contacts where Name contains Shortcut Input" → "Call". Хэлэх: "call ээж"</li>
+        <li><b>Message</b>: "Send Message" (Shortcut Input). Хэлэх: "message Бат сайн уу"</li>
+        <li><b>Play</b>: "Search Music / Play Music". Хэлэх: "play Imagine Dragons"</li>
+        <li><b>Camera</b>, <b>Screenshot</b>, <b>Do Not Disturb</b>, <b>Battery</b></li>
+        <li>Өөр ямар ч shortcut: <b>"run [нэр]"</b> / <b>"ажиллуул [нэр]"</b></li>
+      </ul>
+      <p class="hint">Зөвлөгөө: Shortcuts дээр "Open URL" (Jarvis-ийн линк) бүхий <b>Jarvis</b> нэртэй shortcut хийвэл "Hey Siri, Jarvis" гэхэд апп нээгдэнэ.</p>
+      <div class="row-btns">
+        <button class="btn" type="button" onclick="runShortcut('Flashlight On')">Гэрэл асаах тест</button>
+        <button class="btn" type="button" onclick="location.href='shortcuts://'">Shortcuts нээх</button>
+      </div>
+
+      <h3>Командууд (офлайн ажиллана)</h3>
+      <ul class="hint cmds">
+        <li>"What time is it" / "цаг хэд"</li>
+        <li>"What's the date" / "өнөөдөр"</li>
+        <li>"Show files" / "файлууд"</li>
+        <li>"Open [нэр]" / "нээ [нэр]"</li>
+        <li>"Remember [текст]" / "тэмдэглэ [текст]"</li>
+        <li>"My notes" / "тэмдэглэл"</li>
+        <li>"Calculate 12 times 7" / "12*7"</li>
+        <li>"Timer 5 minutes" / "таймер 5 минут"</li>
+      </ul>
+      <p class="hint" id="ver">Jarvis v2</p>
+    </section>
+  </main>
+
+  <nav>
+    <button data-tab="assistant" class="active">🎙️<span>Jarvis</span></button>
+    <button data-tab="files">📁<span>Файлууд</span></button>
+    <button data-tab="settings">⚙️<span>Тохиргоо</span></button>
+  </nav>
+
+  <div id="viewer" class="viewer" hidden>
+    <div class="viewer-bar">
+      <span id="viewerName"></span>
+      <button id="viewerClose">✕</button>
+    </div>
+    <div id="viewerBody" class="viewer-body"></div>
+  </div>
+
+  <div id="installTip" class="install-tip" hidden>
+    Суулгах: Safari доорх <b>Share ⬆︎</b> товч → <b>Add to Home Screen</b>
+    <button id="tipClose">✕</button>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -50,12 +50,12 @@
       <h3>Дуу</h3>
       <label>Ярих хэл
         <select id="lang">
-          <option value="mn-MN">Монгол (Azure, интернэт хэрэгтэй)</option>
+          <option value="mn-MN">Монгол (Chimege, интернэт хэрэгтэй)</option>
           <option value="en-US">English (утасны, офлайн болно)</option>
           <option value="ru-RU">Русский (утасны, офлайн болно)</option>
         </select>
       </label>
-      <label>Jarvis-ийн хоолой
+      <label>Azure хоолой
         <select id="voice">
           <option value="mn-MN-YesuiNeural">Есүй (эмэгтэй)</option>
           <option value="mn-MN-BataaNeural">Батаа (эрэгтэй)</option>
@@ -63,7 +63,29 @@
       </label>
       <label class="row"><input id="speak" type="checkbox" checked> Хариуг чангаар унших</label>
 
-      <h3>Монгол яриа (Azure Speech)</h3>
+      <h3>Монгол яриа (Chimege)</h3>
+      <p class="hint">Монгол яриа таних, Монгол хоолойгоор уншихад Чимэгэ API-г ашиглана. console.chimege.com дээр бүртгүүлж <b>token</b> авна. Мөн Cloudflare Worker-ийн хаягийг (жишээ нь https://jarvis-chimege.xxx.workers.dev) энд хуулна.</p>
+      <label>Worker хаяг
+        <input id="chimegeUrl" type="url" placeholder="https://jarvis-chimege.xxx.workers.dev" autocomplete="off">
+      </label>
+      <label>Chimege token
+        <input id="chimegeToken" type="password" placeholder="token" autocomplete="off">
+      </label>
+      <label>Chimege хоолой
+        <select id="chimegeVoice">
+          <option value="FEMALE1v2">Эмэгтэй 1</option>
+          <option value="FEMALE2v2">Эмэгтэй 2</option>
+          <option value="FEMALE3v2">Эмэгтэй 3</option>
+          <option value="FEMALE4v2">Эмэгтэй 4</option>
+          <option value="FEMALE5v2">Эмэгтэй 5</option>
+          <option value="MALE1v2">Эрэгтэй 1</option>
+          <option value="MALE2v2">Эрэгтэй 2</option>
+          <option value="MALE3v2">Эрэгтэй 3</option>
+          <option value="MALE4v2">Эрэгтэй 4</option>
+        </select>
+      </label>
+
+      <h3>Монгол яриа (Azure Speech, сонголтоор)</h3>
       <p class="hint">iPhone Монгол яриа танихгүй тул Microsoft Azure-ийн Монгол яриа таних, Монгол хоолойг ашиглана. Сард 5 цаг яриа үнэгүй. portal.azure.com → "Speech service" үүсгээд <b>Key 1</b> болон <b>Region</b>-ийг (жишээ нь eastasia) энд хуулна.</p>
       <label>Azure key
         <input id="azureKey" type="password" placeholder="xxxxxxxxxxxxxxxx" autocomplete="off">

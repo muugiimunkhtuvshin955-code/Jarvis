@@ -14,6 +14,12 @@ const settings = {
   set azureRegion(v) { localStorage.setItem('azureRegion', v); },
   get voice() { return localStorage.getItem('voice') || 'mn-MN-YesuiNeural'; },
   set voice(v) { localStorage.setItem('voice', v); },
+  get chimegeUrl() { return localStorage.getItem('chimegeUrl') || ''; },
+  set chimegeUrl(v) { localStorage.setItem('chimegeUrl', v); },
+  get chimegeToken() { return localStorage.getItem('chimegeToken') || ''; },
+  set chimegeToken(v) { localStorage.setItem('chimegeToken', v); },
+  get chimegeVoice() { return localStorage.getItem('chimegeVoice') || 'FEMALE3v2'; },
+  set chimegeVoice(v) { localStorage.setItem('chimegeVoice', v); },
   get apiKey() { return localStorage.getItem('apiKey') || ''; },
   set apiKey(v) { localStorage.setItem('apiKey', v); },
 };
@@ -139,12 +145,16 @@ function unlockAudio() {
 let currentSource;
 function stopSpeaking() {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
+  speakSeq++;
   try { currentSource && currentSource.stop(); } catch (_) { /* already stopped */ }
 }
 async function speak(text) {
   if (!settings.speak) return;
   stopSpeaking();
   const clean = text.replace(/[*#_`•]/g, '');
+  if (chimegeReady() && navigator.onLine) {
+    try { await chimegeSpeak(clean); return; } catch (e) { console.warn('Chimege TTS failed', e); }
+  }
   if (azureReady() && navigator.onLine) {
     try { await azureSpeak(clean); return; } catch (e) { console.warn('Azure TTS failed', e); }
   }
@@ -156,6 +166,54 @@ async function speak(text) {
   if (v) u.voice = v;
   u.lang = v ? v.lang : lang; u.rate = 1.02;
   speechSynthesis.speak(u);
+}
+
+/* ---------- Chimege (Mongolian STT + TTS) ----------
+   Chimege's API does not allow browser calls (no CORS), so requests go through a small
+   Cloudflare Worker (see chimege-worker.js) that forwards them and adds CORS headers. */
+const chimegeReady = () => !!(settings.chimegeUrl && settings.chimegeToken);
+const chimegeBase = () => settings.chimegeUrl.replace(/\/+$/, '');
+function chunkText(text, max = 200) {
+  const parts = text.match(/[^.!?\n]+[.!?]*\s*/g) || [text], out = [];
+  let cur = '';
+  for (let p of parts) {
+    while (p.length > max) { const cut = p.lastIndexOf(' ', max) > 0 ? p.lastIndexOf(' ', max) : max; if (cur) { out.push(cur); cur = ''; } out.push(p.slice(0, cut)); p = p.slice(cut); }
+    if ((cur + p).length > max) { out.push(cur); cur = p; } else cur += p;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+let speakSeq = 0;
+async function chimegeSpeak(text) {
+  const seq = ++speakSeq;
+  const fetchPart = (t) => fetch(chimegeBase() + '/synthesize', {
+    method: 'POST',
+    headers: { 'Token': settings.chimegeToken, 'Content-Type': 'text/plain', 'voice-id': settings.chimegeVoice },
+    body: t,
+  }).then((r) => { if (!r.ok) throw new Error('TTS ' + r.status); return r.arrayBuffer(); });
+  const parts = chunkText(text);
+  let next = fetchPart(parts[0]);
+  unlockAudio();
+  for (let i = 0; i < parts.length; i++) {
+    const buf = await next;
+    if (i + 1 < parts.length) next = fetchPart(parts[i + 1]);
+    if (seq !== speakSeq) return; // a newer reply or the mic interrupted
+    const audio = await audioCtx.decodeAudioData(buf);
+    const src = audioCtx.createBufferSource();
+    src.buffer = audio; src.connect(audioCtx.destination);
+    currentSource = src;
+    await new Promise((res) => { src.onended = res; src.start(); });
+    if (seq !== speakSeq) return;
+  }
+}
+async function chimegeRecognize(wavBlob) {
+  const res = await fetch(chimegeBase() + '/transcribe', {
+    method: 'POST',
+    headers: { 'Token': settings.chimegeToken, 'Content-Type': 'application/octet-stream', 'Punctuate': 'true' },
+    body: wavBlob,
+  });
+  if (!res.ok) throw new Error('STT ' + res.status);
+  return (await res.text()).trim();
 }
 
 /* ---------- Azure Speech (Mongolian STT + TTS) ---------- */
@@ -236,8 +294,8 @@ let rec, listening = false;
 async function listen() {
   unlockAudio(); stopSpeaking();
   if (listening) { if (recording) recording.stop(); else if (rec) rec.stop(); return; }
-  // Mongolian: record and send to Azure
-  if (settings.lang === 'mn-MN' && azureReady()) {
+  // Mongolian: record and send to Chimege (or Azure)
+  if (settings.lang === 'mn-MN' && (chimegeReady() || azureReady())) {
     if (!navigator.onLine) { setStatus('Монгол яриа таних интернэт шаардана. Доор бичнэ үү.'); return; }
     listening = true; setStatus('Сонсож байна... (ярьж дуусаад түр хүлээнэ)', 'listening');
     try {
@@ -245,7 +303,7 @@ async function listen() {
       listening = false;
       if (!wav) { setStatus('Юу ч сонссонгүй. Дахин товшино уу.'); return; }
       setStatus('Таньж байна...', 'thinking');
-      const text = await azureRecognize(wav);
+      const text = chimegeReady() ? await chimegeRecognize(wav) : await azureRecognize(wav);
       if (text) handle(text); else setStatus('Ойлгосонгүй. Дахин хэлнэ үү.');
     } catch (e) {
       listening = false;
@@ -253,7 +311,7 @@ async function listen() {
     }
     return;
   }
-  if (settings.lang === 'mn-MN') { setStatus('Монголоор ярихын тулд Тохиргоонд Azure key оруулна уу. Одоохондоо доор бичнэ үү.'); return; }
+  if (settings.lang === 'mn-MN') { setStatus('Монголоор ярихын тулд Тохиргоонд Chimege token оруулна уу. Одоохондоо доор бичнэ үү.'); return; }
   if (!SR) { setStatus('Энэ хөтөч дуу танихгүй байна. Доор бичнэ үү.'); $('q').focus(); return; }
   rec = new SR();
   rec.lang = settings.lang; rec.interimResults = true; rec.continuous = false;
@@ -507,12 +565,18 @@ $('azureKey').value = settings.azureKey;
 $('azureRegion').value = settings.azureRegion;
 $('voice').value = settings.voice;
 $('voice').onchange = (e) => settings.voice = e.target.value;
+$('chimegeUrl').value = settings.chimegeUrl;
+$('chimegeToken').value = settings.chimegeToken;
+$('chimegeVoice').value = settings.chimegeVoice;
+$('chimegeVoice').onchange = (e) => { settings.chimegeVoice = e.target.value; if (chimegeReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис.'); } };
 $('saveKey').onclick = () => {
   settings.apiKey = $('apiKey').value.trim();
   settings.azureKey = $('azureKey').value.trim();
   settings.azureRegion = $('azureRegion').value.trim().toLowerCase().replace(/\s/g, '');
+  settings.chimegeUrl = $('chimegeUrl').value.trim();
+  settings.chimegeToken = $('chimegeToken').value.trim();
   $("azureRegion").value = settings.azureRegion; $('saved').textContent = '✓ Хадгаллаа';
-  if (azureReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис. Монгол хэлээр ярихад бэлэн боллоо.'); }
+  if (chimegeReady() || azureReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис. Монгол хэлээр ярихад бэлэн боллоо.'); }
 };
 async function renderNotes() {
   const ul = $('notes'); ul.innerHTML = '';

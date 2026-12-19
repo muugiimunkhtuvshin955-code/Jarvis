@@ -18,6 +18,8 @@ const settings = {
   set chimegeUrl(v) { localStorage.setItem('chimegeUrl', v); },
   get chimegeToken() { return localStorage.getItem('chimegeToken') || ''; },
   set chimegeToken(v) { localStorage.setItem('chimegeToken', v); },
+  get chimegeTtsToken() { return localStorage.getItem('chimegeTtsToken') || ''; },
+  set chimegeTtsToken(v) { localStorage.setItem('chimegeTtsToken', v); },
   get chimegeVoice() { return localStorage.getItem('chimegeVoice') || 'FEMALE3v2'; },
   set chimegeVoice(v) { localStorage.setItem('chimegeVoice', v); },
   get apiKey() { return localStorage.getItem('apiKey') || ''; },
@@ -152,7 +154,7 @@ async function speak(text) {
   if (!settings.speak) return;
   stopSpeaking();
   const clean = text.replace(/[*#_`•]/g, '');
-  if (chimegeReady() && navigator.onLine) {
+  if (chimegeTtsReady() && navigator.onLine) {
     try { await chimegeSpeak(clean); return; } catch (e) { console.warn('Chimege TTS failed', e); }
   }
   if (azureReady() && navigator.onLine) {
@@ -172,6 +174,7 @@ async function speak(text) {
    Chimege's API does not allow browser calls (no CORS), so requests go through a small
    Cloudflare Worker (see chimege-worker.js) that forwards them and adds CORS headers. */
 const chimegeReady = () => !!(settings.chimegeUrl && settings.chimegeToken);
+const chimegeTtsReady = () => !!(settings.chimegeUrl && (settings.chimegeTtsToken || settings.chimegeToken));
 const chimegeBase = () => settings.chimegeUrl.replace(/\/+$/, '');
 function chunkText(text, max = 200) {
   const parts = text.match(/[^.!?\n]+[.!?]*\s*/g) || [text], out = [];
@@ -188,7 +191,7 @@ async function chimegeSpeak(text) {
   const seq = ++speakSeq;
   const fetchPart = (t) => fetch(chimegeBase() + '/synthesize', {
     method: 'POST',
-    headers: { 'Token': settings.chimegeToken, 'Content-Type': 'text/plain', 'voice-id': settings.chimegeVoice },
+    headers: { 'Token': settings.chimegeTtsToken || settings.chimegeToken, 'Content-Type': 'text/plain', 'voice-id': settings.chimegeVoice },
     body: t,
   }).then((r) => { if (!r.ok) throw new Error('TTS ' + r.status); return r.arrayBuffer(); });
   const parts = chunkText(text);
@@ -567,16 +570,18 @@ $('voice').value = settings.voice;
 $('voice').onchange = (e) => settings.voice = e.target.value;
 $('chimegeUrl').value = settings.chimegeUrl;
 $('chimegeToken').value = settings.chimegeToken;
+$('chimegeTtsToken').value = settings.chimegeTtsToken;
 $('chimegeVoice').value = settings.chimegeVoice;
-$('chimegeVoice').onchange = (e) => { settings.chimegeVoice = e.target.value; if (chimegeReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис.'); } };
+$('chimegeVoice').onchange = (e) => { settings.chimegeVoice = e.target.value; if (chimegeTtsReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис.'); } };
 $('saveKey').onclick = () => {
   settings.apiKey = $('apiKey').value.trim();
   settings.azureKey = $('azureKey').value.trim();
   settings.azureRegion = $('azureRegion').value.trim().toLowerCase().replace(/\s/g, '');
   settings.chimegeUrl = $('chimegeUrl').value.trim();
   settings.chimegeToken = $('chimegeToken').value.trim();
+  settings.chimegeTtsToken = $('chimegeTtsToken').value.trim();
   $("azureRegion").value = settings.azureRegion; $('saved').textContent = '✓ Хадгаллаа';
-  if (chimegeReady() || azureReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис. Монгол хэлээр ярихад бэлэн боллоо.'); }
+  if (chimegeTtsReady() || azureReady()) { unlockAudio(); speak('Сайн байна уу. Би Жарвис. Монгол хэлээр ярихад бэлэн боллоо.'); }
 };
 async function renderNotes() {
   const ul = $('notes'); ul.innerHTML = '';
